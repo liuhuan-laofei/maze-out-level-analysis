@@ -37,6 +37,67 @@
 <li><b>对分析的影响</b>：红心和倒计时都是失败条件，但本站的“依赖深度”等指标只描述关卡结构，不含容错。红心数和时限没有写在关卡数据里（红心是全局设定），因此统计里只能按 durationInSeconds 反映时限，无法反映红心带来的难度。</li>
 <li>Ab 组（无倒计时）是否也有红心、是否同样失败，我没有数据，不作判断。</li>
 </ul>
+<h2 id="congrats">点赞动画（Congrats）的触发逻辑与解锁关卡</h2>
+<div class="notice"><b>结论先行：</b>包内没有任何“点赞动画从第几关解锁”的配置。它从第 1 关起就由同一套评分系统逐步判定，唯一间接的“关卡门槛”来自每关的箭头数量。下面分<b>包内事实</b>和<b>推断</b>两部分写。</div>
+<h3>包内事实</h3>
+<ul>
+<li><b>障碍元素有解锁关卡，点赞动画没有。</b>包里的 <code>ItemTutorialConfig</code> 列出各元素的教程弹窗关卡：
+<div class="tbl"><table>
+<tr><th>教程关卡</th><th>ItemKind</th><th>对应元素</th><th>说明</th></tr>
+<tr><td>7</td><td>8</td><td>连接箭头 Linked Arrows</td><td>与数据里 band 首次出现的关卡一致</td></tr>
+<tr><td>10</td><td>19</td><td>未识别</td><td>760 关数据里没有 kind 19，可能是未在本包关卡里使用的元素，不作判断</td></tr>
+<tr><td>20</td><td>6</td><td>幕布 Curtain</td><td>ItemKind 6 对应旧格式的幕布（包内旧关卡资源里 kind 6 带 health/order）；新关卡数据里幕布编号为 18</td></tr>
+<tr><td>35</td><td>3</td><td>水管 Pipe</td><td>一致</td></tr>
+<tr><td>50</td><td>2</td><td>盒子 Box</td><td>一致</td></tr>
+<tr><td>70</td><td>4</td><td>拐角器 Corner</td><td>一致；机制表里写的 75 是旧版本</td></tr>
+<tr><td>100</td><td>12</td><td>电梯 Elevator</td><td>一致</td></tr>
+</table></div>
+这份配置里没有任何点赞相关项。</li>
+<li><b>点赞相关的配置都没有关卡字段。</b>活动和商业功能（排行榜、礼包、评分弹窗等）都带有 <code>FirstLevelToShow</code> 这类关卡字段，但下面这些没有：
+<ul>
+<li><code>CongratsConfig = {IsEnabled: true}</code>（大拇指点赞）</li>
+<li><code>CongratsTextConfig = {IsEnabled: false}</code>（连击文字 Good / Perfect / Awesome / Wonderful，<b>默认关闭</b>，实际是否开启取决于线上远程配置）</li>
+<li><code>ComboConfig = {ComboTimeWindow: 1.25}</code>（连击时间窗，秒）</li>
+<li><code>ShakeConfig</code>：Combo2 到 Combo5 的震动特效倍率</li>
+</ul></li>
+<li><b>这是一套“评分判定”系统，而不是按关卡发放。</b>代码里有 <code>CongratsEvaluator</code>、<code>MoveScorer</code>：每移走一个箭头，就按“难发现程度”给这一步打分，达标才弹点赞。</li>
+</ul>
+<h3>三种动画分别对应什么</h3>
+<div class="tbl"><table>
+<tr><th>玩法描述</th><th>包内对应逻辑</th><th>关键参数（从包内序列化数据读出）</th></tr>
+<tr><td>点特定的箭头（不显眼、不好找的那条）</td><td><code>IsTargetSearchMove</code>：目标搜索移动</td><td>与上一步的位置至少相隔 5；被移走箭头的“可见度”需低于 5（越低越难发现）</td></tr>
+<tr><td>找到唯一可点的箭头</td><td><code>IsSingleDecision</code> / <code>IsSingleDecisionV2</code>：只剩一个自由箭头可选</td><td>判定阈值乘以 1.1，比普通情形更宽松</td></tr>
+<tr><td>连击多个箭头</td><td><code>CongratsText</code> 的连击档位，另有 <code>Combo2–Combo5</code> 的震动特效</td><td>连续移走 8 个箭头出 Good，14 个出 Perfect；Good 前相邻两步间隔 ≤ 1.2 秒，之后 ≤ 1.1 秒；<code>ComboTimeWindow</code> = 1.25 秒</td></tr>
+</table></div>
+<p class="small mut">大拇指点赞的其他条件：可见度不超过 3.75，与上一步的距离不超过 2.5；两次点赞冷却 3 秒且至少间隔 4 步；长时间没出现点赞时，阈值会在 1.5–4.5 秒内逐步放宽。</p>
+<h3>对关卡的间接限制（推断，非包内明文）</h3>
+<p>评分设置里有“终盘保护”（剩余箭头太少时不弹点赞）和“最少已移走数量”两类字段。按字段含义推断：</p>
+<div class="f" style="background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;white-space:pre-wrap">首次点赞需已移走 limit = clamp(ceil(arrows × 0.1), 7, 12) 条
+终盘保护：剩余箭头数 &lt; guard = max(10, ceil(arrows × 0.15)) 时不弹
+可能弹出点赞 ⇔ arrows − guard ≥ limit
+连击 Good ⇔ arrows − 3 ≥ 8；Perfect ⇔ arrows − 3 ≥ 14（剩余少于 3 条时不计连击）
+过半提示 ⇔ arrows ≥ 30</div>
+<ul>
+<li><code>arrows</code>：该关顶层箭头总数。</li>
+<li><code>limit</code>：至少已移走多少条之后才可能弹点赞。0.1 来自 <code>MinEscapedRatio</code>，7 和 12 来自 <code>EscapedArrowLimits</code>。</li>
+<li><code>guard</code>：终盘保护线。10 和 0.15 来自 <code>MinRemainingArrows</code> 和 <code>MinRemainingRatio</code>。</li>
+<li>连击里的 8 和 14 来自 <code>GoodStreak</code>、<code>PerfectStreak</code>，3 来自 <code>StreakMinRemainingArrows</code>；过半提示的 30 来自 <code>HalfwayMinTotalArrows</code>。</li>
+</ul>
+<div class="tbl"><table>
+<tr><th>集合</th><th>可能弹大拇指（首个满足的关 / 满足的关数）</th><th>不满足的关（箭头太少）</th><th>可能出 Good 连击</th></tr>
+<tr><td>A 1–300</td><td>第 5 关 / 290 / 300</td><td>第 1、2、3、4、12、15、50、52、72、273 关</td><td>第 5 关起 / 295 / 300（第 1–4、15 关不满足）</td></tr>
+<tr><td>B 301–500（Ab 组）</td><td>第 6 关 / 190 / 200</td><td>第 1、2、3、4、5、7、8、11、13、15 关</td><td>第 5 关起 / 195 / 200（第 1–4、11 关不满足）</td></tr>
+<tr><td>C 501–700</td><td>第 1 关 / 200 / 200</td><td>无</td><td>全部满足</td></tr>
+<tr><td>D、E</td><td>全部满足</td><td>无</td><td>全部满足</td></tr>
+</table></div>
+<p class="small mut">这里的“第 N 关”指各集合内的序号（A-N、B-N），不是 1–760 的拼接编号。表格只说明“箭头数量是否够得上门槛”，不代表该关一定会弹，因为还要看每一步的难度分。</p>
+<h3>没法确认的地方</h3>
+<ul>
+<li><b>公式是我按字段名和说明文字做的推断</b>，我没有反编译 IL2CPP 的代码逻辑，所以边界条件（例如“≥”还是“&gt;”）可能有出入。</li>
+<li>代码里有 <code>disableCongrats</code> 参数，但看不出谁在什么时候把它设成 true，所以<b>教程关或前几关是否额外关闭点赞，无法从包里确认</b>。</li>
+<li><code>CongratsTextConfig</code> 默认是关闭的，连击文字实际是否出现取决于线上远程配置；同一个玩家的表现还可能受 A/B 分组影响。</li>
+<li>最直接的验证方式：用新号从第 1 关开始玩，看第 5–10 关第一次出现大拇指的位置。如果和上表的“首个满足关”不符，说明有额外的关卡开关。</li>
+</ul>
 <h2>元素含义与校验</h2>
 <p>最初的元素名称是我从包内类名和数据结构推断的。随后拿到一份机制统计表（<code>mazeout 关卡机制.xlsx</code>，含游戏内教程截图和各机制的解锁关卡），逐项交叉校验，并据此重写了求解器。</p>
 <div class="tbl"><table>
@@ -45,7 +106,7 @@
 <tr><td>Curtain 幕布 + Key 钥匙</td><td>18 + 11</td><td>20</td><td>20</td><td>一致。教程：Collect required key to open the CURTAIN</td></tr>
 <tr><td>Pipe 水管</td><td>3</td><td>35</td><td>35</td><td>一致。教程：Pass arrows through the PIPE to break it</td></tr>
 <tr><td>Box 盒子</td><td>2</td><td>50</td><td>50</td><td>一致。教程：Clear required amount of arrows to break the BOX</td></tr>
-<tr><td>Corner 拐角器</td><td>4</td><td>75</td><td>70</td><td>差 5 关，原因是版本不同：表里的统计来自游戏旧版本，本站解析的是 APK 909（新版本），后续关卡有调整。表里的教程截图布局与本数据 #70 一致。<b>本站以 APK 数据为准</b></td></tr>
+<tr><td>Corner 拐角器</td><td>4</td><td>75</td><td>70</td><td>差 5 关，原因是版本不同：表里的统计来自游戏旧版本，本站解析的是 APK 909（新版本）。<b>包内佐证</b>：包里的 <code>ItemTutorialConfig</code>（元素教程弹窗配置）写的就是第 70 关。<b>本站以 APK 数据为准</b></td></tr>
 <tr><td>Elevator 电梯</td><td>12</td><td>100</td><td>100</td><td>一致。教程：Clear all arrows on the ELEVATOR to activate it</td></tr>
 </table></div>
 <p class="small mut">我之前把 kind 12 叫「幕布」、kind 18 叫「锁定幕布」，现已更正：kind 12 是<b>电梯 Elevator</b>，kind 18 才是游戏里的<b>幕布 Curtain</b>（带锁）。表中的截图来自第三方公众号文章，带水印，没有放进本站。</p>
